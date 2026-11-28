@@ -1,0 +1,3 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- INTERNET is intentionally absent. The app is offline, including profile builds. -->
+</manifest>
