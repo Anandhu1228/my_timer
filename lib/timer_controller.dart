@@ -7,6 +7,25 @@ enum TimerPhase { setup, running, paused, finished }
 
 enum RestPhase { hidden, setup, running, finished }
 
+const keyActions = ['mute', 'stop', 'repeat', 'start_secondary'];
+
+String keyActionLabel(String action) {
+  switch (action) {
+    case 'mute':
+      return 'Mute';
+    case 'stop':
+      return 'Stop';
+    case 'repeat':
+      return 'Repeat';
+    case 'start':
+      return 'Start';
+    case 'start_secondary':
+      return 'Start secondary';
+    default:
+      return 'Mute';
+  }
+}
+
 /// Talks to the Android foreground service. The service owns the end
 /// timestamp; this class only mirrors the latest snapshot.
 class TimerController extends ChangeNotifier with WidgetsBindingObserver {
@@ -24,8 +43,16 @@ class TimerController extends ChangeNotifier with WidgetsBindingObserver {
   bool audioEnabled = false;
   bool primaryAudio = false;
   bool restAudio = false;
+  bool muted = false;
+  String powerAction = 'mute';
+  String volumeUpAction = 'mute';
+  String volumeDownAction = 'mute';
+  int powerSecondaryMs = 0;
+  int volumeUpSecondaryMs = 0;
+  int volumeDownSecondaryMs = 0;
   bool notificationsGranted = true;
   bool ready = false;
+  bool _alertWindow = false;
 
   StreamSubscription<dynamic>? _eventsSub;
   bool _started = false;
@@ -83,6 +110,14 @@ class TimerController extends ChangeNotifier with WidgetsBindingObserver {
 
   Future<void> pickAudio(String slot) => _call('pickAudio', {'slot': slot});
 
+  Future<void> setKeyAction(String key, String action, {int secondaryMs = 0}) {
+    return _call('setKeyAction', {
+      'key': key,
+      'action': action,
+      'secondaryMs': secondaryMs,
+    });
+  }
+
   Future<void> _call(String method, [Map<String, Object>? args]) async {
     try {
       _apply(await _methods.invokeMethod<dynamic>(method, args));
@@ -104,7 +139,30 @@ class TimerController extends ChangeNotifier with WidgetsBindingObserver {
     audioEnabled = raw['audioEnabled'] as bool? ?? false;
     primaryAudio = raw['primaryAudio'] as bool? ?? false;
     restAudio = raw['restAudio'] as bool? ?? false;
+    muted = raw['muted'] as bool? ?? false;
+    powerAction = raw['powerAction'] as String? ?? 'mute';
+    volumeUpAction = raw['volumeUpAction'] as String? ?? 'mute';
+    volumeDownAction = raw['volumeDownAction'] as String? ?? 'mute';
+    powerSecondaryMs = (raw['powerSecondaryMs'] as num?)?.toInt() ?? 0;
+    volumeUpSecondaryMs = (raw['volumeUpSecondaryMs'] as num?)?.toInt() ?? 0;
+    volumeDownSecondaryMs =
+        (raw['volumeDownSecondaryMs'] as num?)?.toInt() ?? 0;
+    final alerting = _ringing;
+    if (alerting != _alertWindow) {
+      _alertWindow = alerting;
+      unawaited(
+        _methods
+            .invokeMethod<void>('setAlertWindow', {'on': alerting})
+            .catchError((Object _) {}),
+      );
+    }
     notifyListeners();
+  }
+
+  bool get _ringing {
+    if (restPhase == RestPhase.finished && restAlertActive) return true;
+    if (restPhase == RestPhase.running) return false;
+    return phase == TimerPhase.finished && alertActive;
   }
 
   RestPhase _restFrom(String? raw) {

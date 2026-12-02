@@ -6,6 +6,8 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.view.KeyEvent
+import android.view.WindowManager
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.EventChannel
@@ -76,6 +78,25 @@ class MainActivity : FlutterActivity() {
                 "setAudioEnabled" -> {
                     TimerEngine.setAudioEnabled(this, call.argument<Boolean>("enabled") == true)
                     result.success(TimerStore.snapshot())
+                }
+                "setKeyAction" -> {
+                    val key = call.argument<String>("key") ?: ""
+                    val action = call.argument<String>("action") ?: ""
+                    val secondaryMs = when (val raw = call.argument<Any>("secondaryMs")) {
+                        is Int -> raw.toLong()
+                        is Long -> raw
+                        is Number -> raw.toLong()
+                        else -> 0L
+                    }
+                    if (TimerStore.setKeyAction(key, action, secondaryMs)) {
+                        TimerStore.save(this)
+                    }
+                    result.success(TimerStore.snapshot())
+                }
+                "setAlertWindow" -> {
+                    val on = call.argument<Boolean>("on") == true
+                    runOnUiThread { applyAlertWindow(on) }
+                    result.success(null)
                 }
                 "pickAudio" -> pickAudio(call.argument<String>("slot") ?: "primary", result)
                 else -> result.notImplemented()
@@ -186,6 +207,37 @@ class MainActivity : FlutterActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         TimerStore.ensureLoaded(applicationContext)
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (event.action == KeyEvent.ACTION_DOWN &&
+            event.repeatCount == 0 &&
+            TimerStore.isAlerting()
+        ) {
+            when (event.keyCode) {
+                KeyEvent.KEYCODE_VOLUME_UP -> {
+                    HardwareActions.perform(this, "volumeUp")
+                    return true
+                }
+                KeyEvent.KEYCODE_VOLUME_DOWN -> {
+                    HardwareActions.perform(this, "volumeDown")
+                    return true
+                }
+                KeyEvent.KEYCODE_POWER -> {
+                    HardwareActions.perform(this, "power")
+                    return true
+                }
+            }
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
+    private fun applyAlertWindow(on: Boolean) {
+        if (on) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
     }
 
     companion object {

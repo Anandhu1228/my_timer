@@ -5,11 +5,15 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.media.AudioAttributes
 import android.media.MediaPlayer
+import android.media.VolumeProvider
+import android.media.session.MediaSession
 import android.net.Uri
 import android.os.Build
 import android.os.Handler
@@ -33,6 +37,16 @@ class TimerForegroundService : Service() {
     private var nextPulseElapsed = 0L
     private var player: MediaPlayer? = null
     private var playingUri: String = ""
+    private var session: MediaSession? = null
+    private var screenRegistered = false
+
+    private val screenOff = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (intent.action == Intent.ACTION_SCREEN_OFF) {
+                HardwareActions.perform(context, "power")
+            }
+        }
+    }
 
     private val tick = object : Runnable {
         override fun run() {
@@ -143,6 +157,7 @@ class TimerForegroundService : Service() {
         ticking = false
         pulsing = false
         stopAudio()
+        releaseHardwareKeys()
         releaseWake()
         if (instance === this) instance = null
         super.onDestroy()
@@ -196,6 +211,12 @@ class TimerForegroundService : Service() {
     }
 
     private fun startAlert(slot: String) {
+        holdHardwareKeys()
+        if (TimerStore.muted) {
+            stopVibration()
+            stopAudio()
+            return
+        }
         startVibrationLoop()
         if (!TimerStore.audioEnabled) {
             stopAudio()
@@ -231,7 +252,11 @@ class TimerForegroundService : Service() {
             created.isLooping = true
             created.setWakeMode(this, PowerManager.PARTIAL_WAKE_LOCK)
             created.setOnPreparedListener { ready ->
-                if (player === ready && TimerStore.audioEnabled && TimerStore.isAlerting()) {
+                if (player === ready &&
+                    TimerStore.audioEnabled &&
+                    TimerStore.isAlerting() &&
+                    !TimerStore.muted
+                ) {
                     ready.start()
                 }
             }
@@ -259,6 +284,46 @@ class TimerForegroundService : Service() {
     private fun stopAlert() {
         stopVibration()
         stopAudio()
+        releaseHardwareKeys()
+    }
+
+    private fun holdHardwareKeys() {
+        if (!screenRegistered) {
+            val filter = IntentFilter(Intent.ACTION_SCREEN_OFF)
+            if (Build.VERSION.SDK_INT >= 33) {
+                registerReceiver(screenOff, filter, RECEIVER_EXPORTED)
+            } else {
+                registerReceiver(screenOff, filter)
+            }
+            screenRegistered = true
+        }
+        if (session != null) return
+        val created = MediaSession(this, "my_timer")
+        created.setPlaybackToRemote(object : VolumeProvider(VolumeProvider.VOLUME_CONTROL_ABSOLUTE, 2, 1) {
+            override fun onAdjustVolume(direction: Int) {
+                when (direction) {
+                    1 -> HardwareActions.perform(this@TimerForegroundService, "volumeUp")
+                    -1 -> HardwareActions.perform(this@TimerForegroundService, "volumeDown")
+                }
+            }
+        })
+        created.isActive = true
+        session = created
+    }
+
+    private fun releaseHardwareKeys() {
+        if (screenRegistered) {
+            try {
+                unregisterReceiver(screenOff)
+            } catch (_: Exception) {
+            }
+            screenRegistered = false
+        }
+        session?.let { current ->
+            current.isActive = false
+            current.release()
+        }
+        session = null
     }
 
     private fun startVibrationLoop() {
@@ -382,8 +447,9 @@ class TimerForegroundService : Service() {
             if (restActive) TimerStore.restRemainingMs() else TimerStore.remainingMs(),
         )
         val text = when {
-            TimerStore.restPhase == RestPhase.RUNNING -> "Rest · $time"
-            TimerStore.restPhase == RestPhase.FINISHED && TimerStore.restAlertActive -> "Rest is up"
+            TimerStore.restPhase == RestPhase.RUNNING -> "Secondary · $time"
+            TimerStore.restPhase == RestPhase.FINISHED && TimerStore.restAlertActive ->
+                "Secondary is up"
             TimerStore.phase == Phase.RUNNING -> "$time remaining"
             TimerStore.phase == Phase.PAUSED -> "Paused · $time"
             TimerStore.phase == Phase.FINISHED -> "Time's up"

@@ -1,8 +1,9 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
+import 'customize_page.dart';
+import 'dial.dart';
 import 'time_format.dart';
 import 'timer_controller.dart';
 import 'timer_theme.dart';
@@ -34,6 +35,8 @@ class _TimerPageState extends State<TimerPage>
   var _restSeconds = 0;
   var _mainDialMounted = false;
   var _restDialMounted = false;
+  String? _modeNote;
+  Timer? _modeNoteTimer;
 
   @override
   void initState() {
@@ -51,18 +54,31 @@ class _TimerPageState extends State<TimerPage>
     if (mounted) setState(() {});
   }
 
-  bool _primaryPulsing(TimerController timer) {
+  bool _mainRinging(TimerController timer) {
     return timer.phase == TimerPhase.finished &&
         timer.alertActive &&
         timer.restPhase != RestPhase.running &&
         timer.restPhase != RestPhase.finished;
   }
 
+  bool _primaryPulsing(TimerController timer) {
+    return _mainRinging(timer) && !timer.muted;
+  }
+
+  void _applyLastSecondary(int totalMs) {
+    final secondsTotal = totalMs <= 0 ? 0 : totalMs ~/ 1000;
+    _restHours = (secondsTotal ~/ 3600).clamp(0, 23);
+    _restMinutes = ((secondsTotal % 3600) ~/ 60).clamp(0, 59);
+    _restSeconds = (secondsTotal % 60).clamp(0, 59);
+  }
+
   void _syncPulse() {
     final timer = widget.controller;
     final pulse =
         _primaryPulsing(timer) ||
-        (timer.restPhase == RestPhase.finished && timer.restAlertActive);
+        (timer.restPhase == RestPhase.finished &&
+            timer.restAlertActive &&
+            !timer.muted);
     if (pulse) {
       if (!_pulse.isAnimating) _pulse.repeat(reverse: true);
     } else if (_pulse.isAnimating) {
@@ -98,6 +114,7 @@ class _TimerPageState extends State<TimerPage>
 
     final restSetup = timer.restPhase == RestPhase.setup;
     if (restSetup && !_restDialMounted) {
+      _applyLastSecondary(timer.restTotalMs);
       _replaceDial(
         hours: _restHours,
         minutes: _restMinutes,
@@ -150,9 +167,9 @@ class _TimerPageState extends State<TimerPage>
 
   int _visible(FixedExtentScrollController? controller, int stored, int count) {
     if (controller == null || !controller.hasClients) {
-      return _dialIndex(stored, count);
+      return dialIndex(stored, count);
     }
-    return _dialIndex(controller.selectedItem, count);
+    return dialIndex(controller.selectedItem, count);
   }
 
   void _adoptVisibleDial() {
@@ -183,6 +200,7 @@ class _TimerPageState extends State<TimerPage>
   @override
   void dispose() {
     widget.controller.removeListener(_onTimer);
+    _modeNoteTimer?.cancel();
     _pulse.dispose();
     _hoursController?.dispose();
     _minutesController?.dispose();
@@ -239,6 +257,10 @@ class _TimerPageState extends State<TimerPage>
               ),
             ),
           ),
+        if (setup || timer.phase == TimerPhase.finished) _presets(),
+        if (_mainRinging(timer) ||
+            (timer.restPhase == RestPhase.finished && timer.restAlertActive))
+          _swipeUp(timer),
         Padding(
           padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
           child: setup ? _startButton() : _runButtons(timer),
@@ -247,15 +269,61 @@ class _TimerPageState extends State<TimerPage>
     );
   }
 
+  void _showMode(bool music) {
+    _modeNoteTimer?.cancel();
+    setState(() => _modeNote = music ? 'Music' : 'Vibration only');
+    _modeNoteTimer = Timer(const Duration(milliseconds: 1600), () {
+      if (!mounted) return;
+      setState(() => _modeNote = null);
+    });
+  }
+
+  void _zeroSecondary() {
+    _restHoursController?.jumpToItem(0);
+    _restMinutesController?.jumpToItem(0);
+    _restSecondsController?.jumpToItem(0);
+    setState(() {
+      _restHours = 0;
+      _restMinutes = 0;
+      _restSeconds = 0;
+    });
+  }
+
   Widget _toolbar(TimerController timer) {
     return Padding(
-      padding: const EdgeInsets.fromLTRB(8, 0, 4, 0),
+      padding: const EdgeInsets.fromLTRB(4, 0, 4, 0),
       child: Row(
         children: [
-          const Spacer(),
+          IconButton(
+            onPressed: () {
+              Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (context) =>
+                      CustomizePage(controller: widget.controller),
+                ),
+              );
+            },
+            icon: const Icon(Icons.settings_outlined, color: TimerColors.white),
+            tooltip: 'Customize',
+          ),
+          Expanded(
+            child: Text(
+              _modeNote ?? '',
+              textAlign: TextAlign.center,
+              maxLines: 1,
+              style: const TextStyle(
+                color: TimerColors.white,
+                fontSize: 13,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+          ),
           Switch(
             value: timer.audioEnabled,
-            onChanged: timer.setAudioEnabled,
+            onChanged: (enabled) {
+              timer.setAudioEnabled(enabled);
+              _showMode(enabled);
+            },
             thumbColor: WidgetStateProperty.resolveWith((states) {
               return states.contains(WidgetState.selected)
                   ? TimerColors.white
@@ -269,8 +337,11 @@ class _TimerPageState extends State<TimerPage>
           ),
           IconButton(
             onPressed: () => _chooseSong(timer),
-            icon: const Icon(Icons.upload_outlined, color: TimerColors.white),
-            tooltip: 'Song',
+            icon: const Icon(
+              Icons.file_open_outlined,
+              color: TimerColors.white,
+            ),
+            tooltip: 'Audio file',
           ),
         ],
       ),
@@ -295,7 +366,7 @@ class _TimerPageState extends State<TimerPage>
       child: Column(
         children: [
           const Text(
-            'REST',
+            'SECONDARY',
             style: TextStyle(
               color: TimerColors.secondary,
               fontSize: 11,
@@ -304,7 +375,7 @@ class _TimerPageState extends State<TimerPage>
             ),
           ),
           const SizedBox(height: 6),
-          if (setup) _restWheels() else _restCountdown(timer),
+          if (setup) _restWheels() else _secondaryCountdown(timer),
           const SizedBox(height: 8),
           if (setup)
             Row(
@@ -313,6 +384,13 @@ class _TimerPageState extends State<TimerPage>
                   child: _ActionButton(
                     label: 'Ignore',
                     onPressed: timer.ignoreRest,
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: _ActionButton(
+                    label: 'Reset',
+                    onPressed: _zeroSecondary,
                   ),
                 ),
                 const SizedBox(width: 10),
@@ -404,7 +482,9 @@ class _TimerPageState extends State<TimerPage>
     );
   }
 
-  Widget _restCountdown(TimerController timer) {
+  Widget _secondaryCountdown(TimerController timer) {
+    final ringing =
+        timer.restPhase == RestPhase.finished && timer.restAlertActive;
     final fraction = timer.restTotalMs <= 0
         ? 0.0
         : (timer.restRemainingMs / timer.restTotalMs).clamp(0.0, 1.0);
@@ -416,10 +496,10 @@ class _TimerPageState extends State<TimerPage>
         AnimatedBuilder(
           animation: _pulse,
           builder: (context, child) {
-            final alerting =
-                timer.restPhase == RestPhase.finished && timer.restAlertActive;
             return Opacity(
-              opacity: alerting ? 0.45 + (0.55 * _pulse.value) : 1,
+              opacity: ringing && !timer.muted
+                  ? 0.45 + (0.55 * _pulse.value)
+                  : 1,
               child: child,
             );
           },
@@ -505,20 +585,89 @@ class _TimerPageState extends State<TimerPage>
     required ValueChanged<int> onChanged,
     double fontSize = 40,
   }) {
-    return ListWheelScrollView.useDelegate(
+    return DialColumn(
       controller: controller,
-      itemExtent: fontSize >= 40 ? 64 : 44,
-      diameterRatio: 3,
-      perspective: 0.0008,
-      squeeze: 1.05,
-      physics: const FixedExtentScrollPhysics(),
-      overAndUnderCenterOpacity: 0.28,
-      onSelectedItemChanged: (index) {
-        if (index == value) return;
-        HapticFeedback.selectionClick();
-        onChanged(index);
-      },
-      childDelegate: _LoopingDialDelegate(count: count, fontSize: fontSize),
+      count: count,
+      value: value,
+      onChanged: onChanged,
+      fontSize: fontSize,
+    );
+  }
+
+  Widget _presets() {
+    const options = <(String, int)>[
+      ('1 min', 60 * 1000),
+      ('5 min', 5 * 60 * 1000),
+      ('10 min', 10 * 60 * 1000),
+      ('20 min', 20 * 60 * 1000),
+      ('30 min', 30 * 60 * 1000),
+      ('1 hour', 60 * 60 * 1000),
+    ];
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+      child: Row(
+        children: [
+          for (final option in options)
+            Expanded(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 3),
+                child: SizedBox(
+                  height: 36,
+                  child: TextButton(
+                    onPressed: () => widget.controller.start(option.$2),
+                    style: TextButton.styleFrom(
+                      backgroundColor: TimerColors.white,
+                      foregroundColor: TimerColors.black,
+                      padding: EdgeInsets.zero,
+                      minimumSize: Size.zero,
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                    ),
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(
+                        option.$1,
+                        style: const TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _swipeUp(TimerController timer) {
+    final secondary =
+        timer.restPhase == RestPhase.finished && timer.restAlertActive;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+      child: Row(
+        children: [
+          Expanded(
+            child: _SwipeLane(
+              label: 'Repeat',
+              onSwipe: secondary ? timer.restartRest : widget.controller.repeat,
+            ),
+          ),
+          const SizedBox(width: 28),
+          Expanded(
+            child: _SwipeLane(
+              label: 'Stop',
+              onSwipe: secondary
+                  ? timer.stopRest
+                  : widget.controller.dismissAlert,
+            ),
+          ),
+        ],
+      ),
     );
   }
 
@@ -575,7 +724,7 @@ class _TimerPageState extends State<TimerPage>
             ],
           ),
         ),
-        const SizedBox(height: 28),
+        const SizedBox(height: 16),
         SizedBox(
           height: 18,
           child: Text(
@@ -751,7 +900,7 @@ class _SongDialog extends StatelessWidget {
             ),
             const SizedBox(height: 8),
             _SongRow(label: 'Main', chosen: primarySet, slot: 'primary'),
-            _SongRow(label: 'Rest', chosen: restSet, slot: 'rest'),
+            _SongRow(label: 'Secondary', chosen: restSet, slot: 'rest'),
           ],
         ),
       ),
@@ -851,43 +1000,101 @@ class _ActionButton extends StatelessWidget {
   }
 }
 
-/// Maps any scroll index onto `0 .. count - 1`, including indexes above the
-/// last value and below zero. Dart's `%` keeps the sign of the dividend, so a
-/// negative index has to be shifted back into range.
-int _dialIndex(int index, int count) {
-  final wrapped = index % count;
-  return wrapped < 0 ? wrapped + count : wrapped;
+class _SwipeLane extends StatefulWidget {
+  const _SwipeLane({required this.label, required this.onSwipe});
+
+  final String label;
+  final VoidCallback onSwipe;
+
+  @override
+  State<_SwipeLane> createState() => _SwipeLaneState();
 }
 
-/// The same 00–23 or 00–59 labels, repeated in both directions.
-///
-/// [estimatedChildCount] stays null so the scroll range is unbounded. Only the
-/// labels that are on screen are built.
-class _LoopingDialDelegate extends ListWheelChildDelegate {
-  _LoopingDialDelegate({required this.count, required this.fontSize});
-
-  final int count;
-  final double fontSize;
+class _SwipeLaneState extends State<_SwipeLane>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _rise;
+  var _drag = 0.0;
 
   @override
-  int? get estimatedChildCount => null;
-
-  @override
-  int trueIndexOf(int index) => _dialIndex(index, count);
-
-  @override
-  Widget? build(BuildContext context, int index) {
-    final value = _dialIndex(index, count);
-    return Center(
-      child: Text(
-        value.toString().padLeft(2, '0'),
-        style: timerDigits.copyWith(fontSize: fontSize),
-      ),
-    );
+  void initState() {
+    super.initState();
+    _rise = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 1100),
+    )..repeat();
   }
 
   @override
-  bool shouldRebuild(covariant _LoopingDialDelegate oldDelegate) {
-    return count != oldDelegate.count || fontSize != oldDelegate.fontSize;
+  void dispose() {
+    _rise.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onVerticalDragStart: (_) => _drag = 0,
+      onVerticalDragUpdate: (details) => _drag += details.delta.dy,
+      onVerticalDragEnd: (_) {
+        if (_drag < -64) widget.onSwipe();
+      },
+      child: SizedBox(
+        height: 78,
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.end,
+          children: [
+            SizedBox(
+              height: 42,
+              width: 36,
+              child: ClipRect(
+                child: AnimatedBuilder(
+                  animation: _rise,
+                  builder: (context, child) {
+                    return Stack(
+                      alignment: Alignment.bottomCenter,
+                      children: [
+                        for (var i = 0; i < 3; i++)
+                          _RisingArrow(travel: (_rise.value + i / 3) % 1),
+                      ],
+                    );
+                  },
+                ),
+              ),
+            ),
+            const SizedBox(height: 2),
+            Text(
+              widget.label,
+              style: const TextStyle(
+                color: TimerColors.white,
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _RisingArrow extends StatelessWidget {
+  const _RisingArrow({required this.travel});
+
+  final double travel;
+
+  @override
+  Widget build(BuildContext context) {
+    return Transform.translate(
+      offset: Offset(0, -28 * travel),
+      child: Opacity(
+        opacity: (1 - travel).clamp(0.12, 1),
+        child: const Icon(
+          Icons.keyboard_arrow_up,
+          color: TimerColors.white,
+          size: 26,
+        ),
+      ),
+    );
   }
 }

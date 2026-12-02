@@ -98,6 +98,7 @@ internal object TimerEngine {
         TimerStore.totalMs = duration
         TimerStore.phase = Phase.RUNNING
         TimerStore.alertActive = false
+        TimerStore.muted = false
         TimerStore.pausedRemaining = duration
         TimerStore.endElapsed = SystemClock.elapsedRealtime() + duration
         TimerStore.save(context)
@@ -151,6 +152,7 @@ internal object TimerEngine {
         TimerStore.hideRest()
         TimerStore.phase = Phase.SETUP
         TimerStore.alertActive = false
+        TimerStore.muted = false
         TimerStore.endElapsed = 0L
         TimerStore.pausedRemaining = 0L
         TimerStore.save(context)
@@ -163,7 +165,9 @@ internal object TimerEngine {
         TimerStore.ensureLoaded(context)
         TimerStore.phase = Phase.FINISHED
         TimerStore.alertActive = false
+        TimerStore.muted = false
         TimerStore.endElapsed = 0L
+        TimerStore.hideRest()
         TimerStore.save(context)
         AlarmScheduler.cancel(context)
         TimerBridge.emit()
@@ -179,6 +183,7 @@ internal object TimerEngine {
         if (TimerStore.phase == Phase.FINISHED) return
         TimerStore.phase = Phase.FINISHED
         TimerStore.alertActive = true
+        TimerStore.muted = false
         TimerStore.endElapsed = 0L
         TimerStore.pausedRemaining = 0L
         TimerStore.restPhase = RestPhase.SETUP
@@ -199,6 +204,7 @@ internal object TimerEngine {
         TimerStore.restAlertActive = false
         TimerStore.restEndElapsed = SystemClock.elapsedRealtime() + duration
         TimerStore.alertActive = false
+        TimerStore.muted = false
         TimerStore.save(context)
         AlarmScheduler.schedule(context, TimerStore.restEndElapsed)
         TimerBridge.emit()
@@ -213,6 +219,7 @@ internal object TimerEngine {
     fun stopRest(context: Context) {
         TimerStore.ensureLoaded(context)
         TimerStore.hideRest()
+        TimerStore.muted = false
         TimerStore.save(context)
         AlarmScheduler.cancel(context)
         TimerBridge.emit()
@@ -224,6 +231,7 @@ internal object TimerEngine {
         if (TimerStore.restPhase == RestPhase.FINISHED) return
         TimerStore.restPhase = RestPhase.FINISHED
         TimerStore.restAlertActive = true
+        TimerStore.muted = false
         TimerStore.restEndElapsed = 0L
         TimerStore.alertActive = false
         TimerStore.save(context)

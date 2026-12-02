@@ -39,6 +39,13 @@ internal object TimerStore {
     var audioEnabled: Boolean = false
     var primaryAudio: String = ""
     var restAudio: String = ""
+    var muted: Boolean = false
+    var powerAction: String = "mute"
+    var volumeUpAction: String = "mute"
+    var volumeDownAction: String = "mute"
+    var powerSecondaryMs: Long = 0L
+    var volumeUpSecondaryMs: Long = 0L
+    var volumeDownSecondaryMs: Long = 0L
 
     private var loaded = false
 
@@ -57,6 +64,13 @@ internal object TimerStore {
         audioEnabled = prefs.getBoolean("audioEnabled", false)
         primaryAudio = prefs.getString("primaryAudio", "") ?: ""
         restAudio = prefs.getString("restAudio", "") ?: ""
+        muted = prefs.getBoolean("muted", false)
+        powerAction = prefs.getString("powerAction", "mute") ?: "mute"
+        volumeUpAction = prefs.getString("volumeUpAction", "mute") ?: "mute"
+        volumeDownAction = prefs.getString("volumeDownAction", "mute") ?: "mute"
+        powerSecondaryMs = prefs.getLong("powerSecondaryMs", 0L)
+        volumeUpSecondaryMs = prefs.getLong("volumeUpSecondaryMs", 0L)
+        volumeDownSecondaryMs = prefs.getLong("volumeDownSecondaryMs", 0L)
         loaded = true
     }
 
@@ -75,6 +89,13 @@ internal object TimerStore {
             .putBoolean("audioEnabled", audioEnabled)
             .putString("primaryAudio", primaryAudio)
             .putString("restAudio", restAudio)
+            .putBoolean("muted", muted)
+            .putString("powerAction", powerAction)
+            .putString("volumeUpAction", volumeUpAction)
+            .putString("volumeDownAction", volumeDownAction)
+            .putLong("powerSecondaryMs", powerSecondaryMs)
+            .putLong("volumeUpSecondaryMs", volumeUpSecondaryMs)
+            .putLong("volumeDownSecondaryMs", volumeDownSecondaryMs)
             .commit()
     }
 
@@ -135,7 +156,61 @@ internal object TimerStore {
             "audioEnabled" to audioEnabled,
             "primaryAudio" to primaryAudio.isNotEmpty(),
             "restAudio" to restAudio.isNotEmpty(),
+            "muted" to muted,
+            "powerAction" to powerAction,
+            "volumeUpAction" to volumeUpAction,
+            "volumeDownAction" to volumeDownAction,
+            "powerSecondaryMs" to powerSecondaryMs.coerceAtMost(Int.MAX_VALUE.toLong()).toInt(),
+            "volumeUpSecondaryMs" to volumeUpSecondaryMs.coerceAtMost(Int.MAX_VALUE.toLong()).toInt(),
+            "volumeDownSecondaryMs" to volumeDownSecondaryMs.coerceAtMost(Int.MAX_VALUE.toLong()).toInt(),
         )
+    }
+
+    fun actionFor(which: String): String {
+        return when (which) {
+            "power" -> powerAction
+            "volumeUp" -> volumeUpAction
+            "volumeDown" -> volumeDownAction
+            else -> ""
+        }
+    }
+
+    fun secondaryMsFor(which: String): Long {
+        return when (which) {
+            "power" -> powerSecondaryMs
+            "volumeUp" -> volumeUpSecondaryMs
+            "volumeDown" -> volumeDownSecondaryMs
+            else -> 0L
+        }
+    }
+
+    fun setKeyAction(which: String, action: String, secondaryMs: Long): Boolean {
+        if (which != "power" && which != "volumeUp" && which != "volumeDown") return false
+        if (action != "mute" &&
+            action != "stop" &&
+            action != "repeat" &&
+            action != "start" &&
+            action != "start_secondary"
+        ) {
+            return false
+        }
+        if (action == "start_secondary" && secondaryMs <= 0L) return false
+        val stored = if (action == "start_secondary") secondaryMs else 0L
+        when (which) {
+            "power" -> {
+                powerAction = action
+                powerSecondaryMs = stored
+            }
+            "volumeUp" -> {
+                volumeUpAction = action
+                volumeUpSecondaryMs = stored
+            }
+            else -> {
+                volumeDownAction = action
+                volumeDownSecondaryMs = stored
+            }
+        }
+        return true
     }
 
     /** Same rounding as `countdownSeconds` in lib/time_format.dart. */
